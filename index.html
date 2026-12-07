@@ -836,7 +836,7 @@
   <div class="syncov" id="syncOv" hidden><div class="card synccard"><h3>🔄 Sync from DUPR</h3><div class="syncstat" id="syncStat">Waiting for DUPR…</div><div class="syncact" id="syncAct"></div></div></div>
 
   <div class="card filterbar collapsed-f" id="filterbar">
-    <div class="per"><div class="seg" id="perSeg" role="group" aria-label="Period"><button data-per="all" class="on">All time</button><button data-per="12m">12 mo</button><button data-per="60d">60 days</button><button data-per="custom">Custom…</button></div>
+    <div class="per"><div class="seg" id="perSeg" role="group" aria-label="Period"><button data-per="all" class="on">All time</button><button data-per="6m">6 mo</button><button data-per="90d">90 days</button><button data-per="30d">30 days</button><button data-per="custom">Custom…</button></div>
       <div class="fb-count"><span id="fCount">0</span> <small>matches</small></div></div>
     <div class="percust" id="perCust" hidden></div>
     <div class="fb-head" id="fbHead">
@@ -1106,7 +1106,7 @@
       <div class="gdef"><b>Opponents &amp; Partners</b><span class="d">Who you play best and worst <em>with</em> (partners) and <em>against</em> (opponents), vs what the ratings expect — plus a matchup predictor. The switch at the top flips every card between partners and opponents.</span></div>
       <div class="gdef"><b>Matches</b><span class="d">Your full match log, filterable and sortable, with quick chips for wins, losses, upset wins and given-up losses.</span></div>
       <div class="gdef"><b>?</b><span class="d">The button at the top opens this page.</span></div>
-      <p style="margin-top:12px"><b>Period</b> (All time · 12 mo · 60 days · Custom… for a year or a date range) and <b>Filters</b> (only tournaments, one partner, and so on) sit in the bar at the top and apply to every tab. When either is on, the bar has a gold outline and a ✕ Clear button. A few things ignore them on purpose:</p>
+      <p style="margin-top:12px"><b>Period</b> (All time · 6 mo · 90 days · 30 days · Custom… for a year or a date range) and <b>Filters</b> (only tournaments, one partner, and so on) sit in the bar at the top and apply to every tab. When either is on, the bar has a gold outline and a ✕ Clear button. A few things ignore them on purpose:</p>
       <ul>
         <li><b>Always your latest:</b> Last session, Recent rating changes (Trends), the Overview sparklines, the all-time rating range, and the rating goal and matchup predictor.</li>
         <li><b>Chart only:</b> the Rating Over Time zoom (3M / 6M / 1Y…) changes the chart, not the numbers.</li>
@@ -1453,11 +1453,12 @@
   }
   function maybeRebuildMulti(){const sig=MSKEYS.map(k=>optionsFor(k).join('|')).join('§');if(sig!==msSig){msSig=sig;buildMulti();}}
 
-  // The Period (all time / 12 months / 60 days / a year / a date range) applies everywhere.
+  // The Period (all time / 6 months / 90 days / 30 days / a year / a date range) applies everywhere.
   const PER={k:'all',y:'',from:'',to:''};
-  const inPer=m=>PER.k==='all'?true:PER.k==='12m'?tms(m.date)>=Date.now()-365*864e5:PER.k==='60d'?tms(m.date)>=Date.now()-60*864e5
+  const PER_DAYS={'6m':183,'90d':90,'30d':30},PER_NAME={'6m':'Last 6 months','90d':'Last 90 days','30d':'Last 30 days'};
+  const inPer=m=>PER.k==='all'?true:PER_DAYS[PER.k]?tms(m.date)>=Date.now()-PER_DAYS[PER.k]*864e5
     :PER.k==='year'?m.year===PER.y:(!PER.from||m.date>=PER.from)&&(!PER.to||m.date<=PER.to);
-  const perLabel=()=>PER.k==='12m'?'Last 12 months':PER.k==='60d'?'Last 60 days':PER.k==='year'?PER.y
+  const perLabel=()=>PER_NAME[PER.k]?PER_NAME[PER.k]:PER.k==='year'?PER.y
     :PER.k==='range'?(PER.from?dayLabel(PER.from):'start')+' – '+(PER.to?dayLabel(PER.to):'today'):'';
   const pass=m=>inPer(m)&&(!F.type.length||F.type.includes(typeOf(m)))&&
     (!F.level.length||F.level.includes(levelOf(m)))&&(!F.event.length||F.event.includes(evName(m)))&&
