@@ -56,7 +56,8 @@ an `--update`.
   chars when pasted into Chrome-for-Android bookmarks). `serve_local.py` still inlines the full code.
   data.json: `{player:{id,name,currentDoubles(number)}, generated, syncedAt, matches:[...]}`.
 - `data/overrides.json` — durable user edits:
-  `{meta:{events:{<rawEventStr>:{name,type,level,hidden}}, partnersHidden:[]}, tags:{}}`.
+  `{meta:{events:{<rawEventStr>:{name,type,level,hidden,collapse}}, partnersHidden:[], matchDates:{<matchId>:'YYYY-MM-DD'}}, tags:{}}`
+  (`matchDates`: Clean up → Match order, the date a match was really played; `m.duprDate` keeps DUPR's).
   Edited in-browser, saved to the repo (Save to GitHub) or exported/committed.
 
 ## DUPR API facts (api.dupr.com, `dupr_at` cookie JWT; CORS-locked to dashboard.dupr.com)

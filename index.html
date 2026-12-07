@@ -638,6 +638,16 @@
   .welcome h2{font-family:"Archivo",sans-serif;font-weight:800;font-size:18px;margin:0 0 8px}
   .welcome p,.welcome li{font-size:13.5px;line-height:1.6} .welcome ol{padding-left:20px;margin:8px 0}
   .welcome .muted{color:var(--muted);font-size:12.5px}
+  .ordrows .mrow{flex-wrap:wrap;row-gap:6px;border-radius:12px} .ordrows .evdate{white-space:normal} .ordrows .mrow.moved{border-color:var(--accent)}
+  .ordrows .mrow.ordm{margin-left:14px;width:calc(100% - 14px)}
+  .ordact{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
+  .pld{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+  .mrow .pld input{width:auto;border-color:var(--line);font-size:12px}
+  .mvd{color:var(--accent);font-size:11px;font-weight:700}
+  .mded{border:0;background:none;color:var(--muted);cursor:pointer;font-size:11px;padding:0 0 0 4px}
+  .mded:hover{color:var(--accent)} .mdin{font:inherit;font-size:12px;padding:1px 4px;border:1px solid var(--accent);border-radius:6px;background:var(--surface);color:var(--ink)}
+  @media(max-width:600px){.evrows .mrow{flex-wrap:wrap;row-gap:6px;border-radius:12px}.evrows .mrow .evnm{flex-basis:100%}.ordact{margin-left:0}
+    .per .seg{flex-basis:100%;max-width:none}}
   .mrow .ic.coll{opacity:.45} .mrow .ic.coll.on{opacity:1;background:var(--accent-soft);border-radius:6px}
   .ptag.low{background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}
   table.lowrel tbody td{color:var(--muted)} table.lowrel .valcell{color:var(--muted)}
@@ -1390,9 +1400,15 @@
   const _cm=(COMMITTED&&COMMITTED.meta)||{}, _ct=(COMMITTED&&COMMITTED.tags)||{};
   const _lm=DEMO?null:load(MKEY,null), _lt=DEMO?null:load(TKEY,null);
   let meta={events:{...(_cm.events||{}),...((_lm&&_lm.events)||{})},
-            partnersHidden:[...new Set([...(_cm.partnersHidden||[]),...((_lm&&_lm.partnersHidden)||[])])]};
+            partnersHidden:[...new Set([...(_cm.partnersHidden||[]),...((_lm&&_lm.partnersHidden)||[])])],
+            matchDates:{...(_cm.matchDates||{}),...((_lm&&_lm.matchDates)||{})}};
   let tags={...(_ct||{}),...(_lt||{})};
   const saveMeta=()=>save(MKEY,meta);
+  const metaOf=m=>({events:(m||{}).events||{},partnersHidden:(m||{}).partnersHidden||[],matchDates:(m||{}).matchDates||{}});
+  // Clean up → Match order: the date a match was really played, where DUPR has it wrong
+  // (meta.matchDates[matchId]). Applied before anything reads dates; your own matches only.
+  M.forEach(m=>{m.duprDate=m.date;const d=!VIEWING_OTHER&&meta.matchDates[m.matchId];
+    if(d&&/^\d{4}-\d{2}-\d{2}$/.test(d)){m.date=d;m.year=d.slice(0,4);}});
 
   const TYPES=['Tournament','League'], LEVELS=['2.5','3.0','3.5','4.0','4.5','5.0'];
   const normType=t=>t==='Tournament'?'Tournament':'League';
@@ -1487,20 +1503,28 @@
   // chronological. Every match stores the rating it started and finished with, so the real
   // processing order is recoverable by chaining one match's postRating to the next one's pre.
   const EXACT=1e-6;
+  // The chain breaks where DUPR restated a rating. Each unbroken run (exact links only) is kept
+  // whole, and the runs are put in order by the last date they reach, so a break is never bridged
+  // into the middle of another run (that made weeks of normal matches look entered late). Runs
+  // ending on the same date follow on from the closest rating.
   const ORDER=(function(){
     const idx=new Map(),rated=M.filter(m=>m.preRating!=null&&m.postRating!=null);
     if(!rated.length)return idx;
-    let left=rated.slice(),i=0;
-    // The first match is the one whose starting rating is nobody else's finishing rating.
-    let cur=left.find(m=>!rated.some(o=>o!==m&&Math.abs(m.preRating-o.postRating)<EXACT))||left[0];
-    left=left.filter(m=>m!==cur);
-    while(cur){
-      idx.set(cur.matchId,i++);
-      const exact=left.filter(m=>Math.abs(m.preRating-cur.postRating)<EXACT);
-      // Exact link wins; otherwise DUPR restated the rating, so take the closest continuation.
-      const nx=exact.length?exact.sort((x,y)=>x.date.localeCompare(y.date))[0]
-        :(left.length?left.reduce((b,m)=>Math.abs(m.preRating-cur.postRating)<Math.abs(b.preRating-cur.postRating)?m:b):null);
-      left=left.filter(m=>m!==nx);cur=nx;
+    const link=(a,b)=>Math.abs(b.preRating-a.postRating)<EXACT,used=new Set(),runs=[];
+    // DUPR's own dates: a date fixed in Clean up must not change how the chain links.
+    const byDay=(x,y)=>x.duprDate.localeCompare(y.duprDate)||(x.matchId-y.matchId);
+    const run=h=>{const r=[h];used.add(h);let c=h;
+      for(;;){const ex=rated.filter(m=>!used.has(m)&&link(c,m));if(!ex.length)return r;
+        c=ex.sort(byDay)[0];r.push(c);used.add(c);}};
+    rated.filter(m=>!rated.some(o=>o!==m&&link(o,m))).sort(byDay).forEach(h=>runs.push(run(h)));
+    rated.slice().sort(byDay).forEach(m=>{if(!used.has(m))runs.push(run(m));});  // loops have no head
+    const last=r=>r.reduce((d,m)=>m.date>d?m.date:d,'');
+    let i=0,tail=null;
+    while(runs.length){
+      const lo=runs.reduce((d,r)=>{const x=last(r);return !d||x<d?x:d;},''),c=runs.filter(r=>last(r)===lo);
+      const pick=tail==null?c.sort((a,b)=>byDay(a[0],b[0]))[0]
+        :c.reduce((b,r)=>Math.abs(r[0].preRating-tail)<Math.abs(b[0].preRating-tail)?r:b);
+      runs.splice(runs.indexOf(pick),1);pick.forEach(m=>idx.set(m.matchId,i++));tail=pick[pick.length-1].postRating;
     }
     return idx;
   })();
@@ -2149,6 +2173,13 @@
   }
 
   // ---- clean-up panel ----
+  // Set (or clear, with '' or DUPR's own date) the date some matches were really played.
+  // Dates are settled once at load (order, late flags, charts), so save and reload, coming back
+  // to the same place.
+  const ordOpen=new Set();
+  function setMatchDates(ms,v,back){
+    ms.forEach(m=>{if(!v||v===m.duprDate)delete meta.matchDates[m.matchId];else meta.matchDates[m.matchId]=v;});
+    saveMeta();try{sessionStorage.setItem('pb-reopen',back==='clean'?'clean':'tab:'+tab);}catch(e){}location.reload();}
   function renderManage(){
     const p=byId('managePanel');
     if(!panelOpen){p.hidden=true;return;}p.hidden=false;
@@ -2163,7 +2194,27 @@
     const levOpts=raw=>['',...LEVELS].map(l=>`<option value="${l}" ${levelOfRaw(raw)===l?'selected':''}>${l||'Lvl'}</option>`).join('');
     const evRow=raw=>`<span class="mrow ev ${evHidden(raw)?'hidden':''}" data-ev="${enc(raw)}"><span class="evnm"><span class="nm" title="DUPR: ${enc(raw)}">${enc(evName2(raw))}</span><span class="evdate">${dLabel(dr[raw])}</span></span><select class="selc typesel" title="Type">${TYPES.map(t=>`<option ${t===typeOfRaw(raw)?'selected':''}>${t}</option>`).join('')}</select><select class="selc levelsel" title="Level">${levOpts(raw)}</select><span class="cnt">×${ec[raw]}</span>${lateRaw.has(raw)?`<button class="ic coll${collapseOn(raw)?' on':''}" title="${collapseOn(raw)?'All matches are shown on the event’s last date. Click to give each match its own date again.':'Some matches here were entered in DUPR late. Click to move every match to the event’s last date (only for a league typed in long after it was played).'}">📅</button>`:''}<button class="ic ren" title="Rename">✎</button><button class="ic hide" title="${evHidden(raw)?'Unhide':'Hide from dropdown'}">${evHidden(raw)?'🙈':'👁'}</button></span>`;
     const pRow=name=>`<span class="mrow ${meta.partnersHidden.includes(name)?'hidden':''}" data-pn="${enc(name)}"><span class="nm">${enc(name)}</span><span class="cnt">${pc[name]}</span><button class="ic hide">${meta.partnersHidden.includes(name)?'🙈':'👁'}</button></span>`;
+    // Match order: matches DUPR rated after later-dated ones (or already moved). Grouped by event
+    // and DUPR date, with the date of the matches DUPR rated them alongside as a suggestion.
+    const mdOv=m=>!!meta.matchDates[m.matchId];
+    const seqO=M.filter(m=>ORDER.has(m.matchId)).sort((a,b)=>ordOf(a)-ordOf(b)),og={};
+    if(!VIEWING_OTHER)M.filter(m=>(STRAY.has(m.matchId)&&!collapseOn(m.evRaw))||mdOv(m)).forEach(m=>{const k=m.evRaw+'|'+m.duprDate;
+      (og[k]=og[k]||{k,raw:m.evRaw,dd:m.duprDate,ms:[]}).ms.push(m);});
+    const ordGroups=Object.values(og).sort((a,b)=>b.dd.localeCompare(a.dd)||a.k.localeCompare(b.k));
+    ordGroups.forEach(g=>{g.ms.sort((a,b)=>ordOf(a)-ordOf(b));const inG=new Set(g.ms),r=g.ms.filter(m=>ORDER.has(m.matchId));
+      if(!r.length)return;const hi=seqO.indexOf(r[r.length-1]),lo=seqO.indexOf(r[0]);
+      const nb=seqO.slice(hi+1).find(m=>!inG.has(m)&&!STRAY.has(m.matchId))||seqO.slice(0,lo).reverse().find(m=>!inG.has(m)&&!STRAY.has(m.matchId));
+      if(nb){g.sug=nb.date;g.hint=` · DUPR rated ${g.ms.length>1?'them':'it'} with your ${shortDay(nb.date)} matches (${enc(evName(nb))})`;}
+      g.rr=` · ${r[0].preRating.toFixed(2)} → ${r[r.length-1].postRating.toFixed(2)}`;});
+    const scTxt=m=>m.scores.length?m.scores.map((x,i)=>x+'–'+(m.oppScores[i]??'')).join(', '):'';
+    const ordM=m=>`<span class="mrow ev ordm${mdOv(m)?' moved':''}" data-om="${m.matchId}"><span class="evnm"><span class="nm">${m.won?'W':'L'} ${scTxt(m)}${m.partnerName!=='—'?' · with '+enc(m.partnerName):''}</span><span class="evdate">${m.preRating!=null&&m.postRating!=null?'rated '+m.preRating.toFixed(4)+' → '+m.postRating.toFixed(4):'not rated'}</span></span>`
+      +`<span class="ordact"><label class="pld">Played on <input type="date" class="odate" value="${m.date}"></label>${mdOv(m)?'<button class="ic undo" title="Back to DUPR’s date">↺</button>':''}</span></span>`;
+    const ordRow=g=>{const ds=[...new Set(g.ms.map(m=>m.date))],cur=ds.length===1?ds[0]:'',mv=g.ms.some(mdOv),open=ordOpen.has(g.k);
+      return `<span class="mrow ev ordg${mv?' moved':''}" data-og="${enc(g.k)}"><span class="evnm"><span class="nm">${enc(evName2(g.raw))} · ${g.ms.length} match${g.ms.length>1?'es':''}${mv?' <b class="mvd">✓ moved</b>':''}</span><span class="evdate">DUPR date ${dayLabel(g.dd)}${g.hint||''}${g.rr||''}</span></span>`
+        +`<span class="ordact">${g.sug&&g.sug!==cur?`<button class="minibtn sug">Use ${shortDay(g.sug)}</button>`:''}<label class="pld">Played on <input type="date" class="odate" value="${cur}"></label>${mv?'<button class="ic undo" title="Back to DUPR’s date">↺</button>':''}${g.ms.length>1?`<button class="ic exp" title="${open?'Hide':'Show'} the matches">${open?'▴':'▾'}</button>`:''}</span></span>`
+        +(open?g.ms.map(ordM).join(''):'');};
     p.innerHTML=`
+      ${ordGroups.length?`<div class="msec" id="ordSec"><div class="mh"><h4>Match order</h4><span class="hint">DUPR rated these after matches dated later, so their ratings don’t fit the day they say. If DUPR has the wrong date, set the day you really played. If the date is right, leave them: they stay out of event totals and the rating chart. Any other match: ✎ next to its date in the match list.</span></div><div class="mrows evrows ordrows">${ordGroups.map(ordRow).join('')}</div></div>`:''}
       <div class="msec"><div class="mh"><h4>Events</h4><span class="hint">✎ rename (same name = merge) · set Type &amp; Level · 👁 hide. Add 🏆 to a name to highlight it. Raw names come from DUPR.</span></div><div class="mrows evrows">${evList.map(evRow).join('')}</div></div>
       <div class="msec"><div class="mh"><h4>Partners</h4><span class="hint">Hide one-off partners (their matches still count).</span><button class="minibtn quick" id="hideOnce">Hide all one-timers</button></div><div class="mrows">${partners.map(pRow).join('')}</div></div>
       ${Object.keys(SCOUTS).length?`<div class="msec"><div class="mh"><h4>Viewed players</h4><span class="hint">Other players you’ve pulled in to view (👁 bar at the top) are kept on this device only — ${Object.keys(SCOUTS).length} saved. Clearing them doesn’t touch your own matches.</span></div>
@@ -2180,6 +2231,14 @@
         <div class="mrows" style="margin-top:9px"><button class="syncbtn" id="expOvr">⤓ Export file</button>
           <label class="syncbtn" style="cursor:pointer">⤒ Import<input id="impOvr" type="file" accept="application/json,.json" hidden></label>
           <button class="syncbtn danger" id="clrLocal">Clear local edits</button></div></div>`}`;
+    p.querySelectorAll('[data-og]').forEach(el=>{const g=og[dec(el.dataset.og)];
+      const ex=el.querySelector('.exp');if(ex)ex.onclick=()=>{ordOpen.has(g.k)?ordOpen.delete(g.k):ordOpen.add(g.k);renderManage();};
+      const sg=el.querySelector('.sug');if(sg)sg.onclick=()=>setMatchDates(g.ms,g.sug,'clean');
+      const un=el.querySelector('.undo');if(un)un.onclick=()=>setMatchDates(g.ms,'','clean');
+      el.querySelector('.odate').onchange=e=>{if(e.target.value>='2000-01-01')setMatchDates(g.ms,e.target.value,'clean');};});
+    p.querySelectorAll('[data-om]').forEach(el=>{const m=M.find(x=>String(x.matchId)===el.dataset.om);
+      const un=el.querySelector('.undo');if(un)un.onclick=()=>setMatchDates([m],'','clean');
+      el.querySelector('.odate').onchange=e=>{if(e.target.value>='2000-01-01')setMatchDates([m],e.target.value,'clean');};});
     // Clear the on-device cache of other players (IndexedDB), leaving your own data untouched.
     const cs=byId('clrScouts');if(cs)cs.onclick=()=>{if(!cs.dataset.sure){cs.dataset.sure=1;cs.textContent='Tap again to clear all viewed players';return;}
       cs.textContent='Clearing…';IDB.clear().catch(()=>{}).then(()=>{try{localStorage.removeItem(VKEY);}catch(e){}location.reload();});};
@@ -2209,7 +2268,7 @@
       byId('impData').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();
         rd.onload=()=>{try{const o=JSON.parse(rd.result),d=o.data||o;if(!Array.isArray(d.matches))throw 0;
           localStorage.setItem(DKEY,JSON.stringify(d));const ov=o.overrides;
-          if(ov){const m=ov.meta||{};save(MKEY,{events:m.events||{},partnersHidden:m.partnersHidden||[]});save(TKEY,ov.tags||{});}
+          if(ov){save(MKEY,metaOf(ov.meta));save(TKEY,ov.tags||{});}
           location.reload();}catch(err){byId('syncMsg').textContent='That isn’t a Dink Data export file.';}};rd.readAsText(f);};
       const ca=byId('clrAll');ca.onclick=()=>{if(ca.dataset.sure){[DKEY,MKEY,TKEY,SKEY,VKEY].forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});IDB.clear().catch(()=>{}).then(()=>location.reload());}
         else{ca.dataset.sure=1;ca.textContent='Tap again to delete everything';}};
@@ -2219,7 +2278,7 @@
       a.href=u;a.download='overrides.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1500);byId('syncMsg').textContent='Downloaded — commit it to data/overrides.json.';};
     byId('clrLocal').onclick=()=>{if(confirm('Clear this browser’s local edits? Make sure you saved/exported first.')){localStorage.removeItem(MKEY);localStorage.removeItem(TKEY);location.reload();}};
     byId('impOvr').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();
-      rd.onload=()=>{try{const o=JSON.parse(rd.result),m=o.meta||{};save(MKEY,{events:m.events||{},partnersHidden:m.partnersHidden||[]});save(TKEY,o.tags||{});location.reload();}
+      rd.onload=()=>{try{const o=JSON.parse(rd.result);save(MKEY,metaOf(o.meta));save(TKEY,o.tags||{});location.reload();}
         catch(err){byId('syncMsg').textContent='Could not read that file.';}};rd.readAsText(f);};
   }
   function startRename(el,val,cb){const html=el.innerHTML;
@@ -2231,13 +2290,13 @@
 
   // ---- one-click save via GitHub Contents API ----
   const REPO=SITE.repo||'', OVR_PATH='data/overrides.json';
-  const currentOverrides=()=>({meta:{events:meta.events,partnersHidden:meta.partnersHidden},tags,exportedAt:new Date().toISOString()});
+  const currentOverrides=()=>({meta:{events:meta.events,partnersHidden:meta.partnersHidden,matchDates:meta.matchDates},tags,exportedAt:new Date().toISOString()});
   // Where saves go: LOCAL → tools/serve_local.py (local/data); BROWSER → this browser only;
   // otherwise GitHub. WHERE is the wording for messages.
   const WHERE=LOCAL?'locally':BROWSER?'in this browser':'to GitHub';
   async function ghPutJSON(path,obj,message){
     if(BROWSER){try{if(path==='data/data.json')localStorage.setItem(DKEY,JSON.stringify(obj));
-        else{save(MKEY,{events:(obj.meta||{}).events||{},partnersHidden:(obj.meta||{}).partnersHidden||[]});save(TKEY,obj.tags||{});}
+        else{save(MKEY,metaOf(obj.meta));save(TKEY,obj.tags||{});}
         return {ok:true};}
       catch(err){return {ok:false,text:'This browser wouldn’t store the data (private mode or storage full?). Try a normal window, or ⤓ Download it.'};}}
     if(LOCAL){try{const res=await fetch('./local-api/'+path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj,null,1)});
@@ -2300,9 +2359,15 @@
         +(m.won&&pw<0.40?' <span class="ptag best">Upset ▲</span>':!m.won&&pw>0.60?' <span class="ptag worst">Upset loss ▼</span>':'')+`</div>`;
       return`<div class="match" data-mid="${m.matchId}"><div class="wl ${m.won?'W':'L'}">${m.won?'W':'L'}</div>
         <div><div class="m-opp">vs ${enc(opp)}</div>${partner?`<div class="m-partner">${enc(partner)}</div>`:''}${compact?'':`<div class="m-event">${enc(evName(m)+(m.confirmed===false?' · unconfirmed in DUPR':''))}</div>`}${ex}</div>
-        <div class="m-right"><div class="m-score mono">${sc}</div>${compact?'':`<div class="m-date mono">${shortDay(m.date)}</div>`}${ih}</div></div>`;}).join('')+
+        <div class="m-right"><div class="m-score mono">${sc}</div>${compact?'':`<div class="m-date mono">${m.date!==m.duprDate&&meta.matchDates[m.matchId]?`<span title="DUPR date ${dayLabel(m.duprDate)}">${shortDay(m.date)} · moved</span>`:shortDay(m.date)}${DEMO||VIEWING_OTHER?'':'<button class="mded" title="Change the date played">✎</button>'}</div>`}${ih}</div></div>`;}).join('')+
       (cap&&rows.length>cap?`<button class="showmore" data-all="1">All ${rows.length}${opt.label?' from '+opt.label:''}</button>`
         :!cap&&rows.length>12?`<button class="showmore">Show all ${rows.length}</button>`:'');
+    log.querySelectorAll('.mded').forEach(b=>b.onclick=e=>{e.stopPropagation();
+      const m=M.find(x=>String(x.matchId)===b.closest('[data-mid]').dataset.mid),box=b.parentNode;
+      box.innerHTML=`<input type="date" class="mdin" value="${m.date}">${meta.matchDates[m.matchId]?` <button class="mded" title="Back to DUPR’s date (${dayLabel(m.duprDate)})">↺</button>`:''}`;
+      box.onclick=ev=>ev.stopPropagation();
+      const inp=box.querySelector('input');inp.focus();inp.onchange=()=>{if(inp.value>='2000-01-01')setMatchDates([m],inp.value);};
+      const u=box.querySelector('.mded');if(u)u.onclick=()=>setMatchDates([m],'');});
     const sm=log.querySelector('.showmore');if(sm)sm.onclick=sm.dataset.all?()=>renderLog(list,boxId,emptyMsg,{compact}):()=>{log.classList.remove('collapsed');sm.remove();};
   }
 
@@ -2872,6 +2937,11 @@
     if(VIEW)byId('staleBanner').hidden=true;
     // Demo: say so, and keep the data tools (export / import / delete) out of reach.
     if(DEMO){byId('demoBar').hidden=false;byId('staleBanner').hidden=true;byId('cleanup').hidden=true;}
+    // Back where a match date was changed (that reloads the page).
+    try{const rb=sessionStorage.getItem('pb-reopen');if(rb){sessionStorage.removeItem('pb-reopen');
+      if(rb==='clean'){filtersOpen=panelOpen=true;byId('cleanup').textContent='✕ Close clean up';render();
+        setTimeout(()=>{const o=byId('ordSec')||byId('managePanel');o.scrollIntoView({block:'start'});},80);}
+      else{const t=document.querySelector(`[data-tab="${rb.slice(4)}"]`);if(t)t.click();}}}catch(e){}
     // From the demo's "Set up with my DUPR": open the sync card's setup steps.
     if(/[?&]setup=1/.test(location.search)){toggle(true);setTimeout(()=>byId('tokenHelp').scrollIntoView({block:'start'}),60);}
     if(!DATA.matches.length&&!DEMO){byId('welcome').hidden=false;

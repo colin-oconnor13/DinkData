@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 2026-12-07 — Match order: chain fix + Clean up → Match order (fix a match's date)
+- `ORDER` rebuilt from whole runs: matches are split into unbroken runs of exact rating links,
+  and the runs are ordered by the last date they reach (ties: closest starting rating). It used
+  to bridge each break (DUPR restating a rating) with the closest starting rating anywhere, which
+  could jump into the middle of a later run and flag weeks of normal matches as entered late
+  (owner's data: 22 flagged → 9, the 9 being real late entries). Links use DUPR's own date
+  (`m.duprDate`) so a date fixed by hand doesn't change how the chain links.
+  `check_numbers --update`: demo's Maple Grove Ladder DUPR change 0.000 → −0.004 and streak
+  situations shift by a match or two (same-night order).
+- Clean up → **Match order** lists matches DUPR rated after later-dated ones, grouped by event
+  and DUPR date, with the date of the matches DUPR rated them alongside ("Use Oct 15"). Set
+  "Played on" for a group or (▾) per match; ↺ goes back to DUPR's date. Stored as
+  `meta.matchDates[matchId]` (overrides.json, export/import), applied at load to your own
+  matches only (not viewed players); a change saves and reloads back to the same place.
+- Match log: ✎ next to a match's date changes it the same way ("· moved" marks it).
+- Phones: Clean up event rows stack (name on its own line) instead of squeezing the name to
+  nothing; the period bar takes the full width and the match count goes under it. SW rj-v116.
+
+## 2026-12-07 — Period quick filters: 6 mo · 90 days · 30 days
+- Replaced 12 mo / 60 days (`PER_DAYS`, `PER_NAME`). SW rj-v115.
+
 ## 2026-11-11 — Player list: names with hidden leading characters sorted first
 - DUPR profile names can start with a space or an invisible mark (e.g. U+200E), which put that
   player first in the 👁 Viewing list. `cleanName` drops anything before the first letter or digit:
